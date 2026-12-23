@@ -11,6 +11,16 @@ pub enum Error {
         output: String,
     },
 
+    #[diagnostic(code(espup::toolchain::checksum_mismatch))]
+    #[error(
+        "SHA-256 checksum mismatch for '{archive}': expected {expected}, got {actual}. The downloaded file was deleted"
+    )]
+    ChecksumMismatch {
+        archive: String,
+        expected: String,
+        actual: String,
+    },
+
     #[diagnostic(code(espup::toolchain::create_directory))]
     #[error("Creating directory '{0}' failed")]
     CreateDirectory(String),

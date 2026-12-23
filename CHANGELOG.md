@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Add `--keep-old-versions` to `update` to keep the replaced GCC and LLVM versions (#624)
+- Verify the SHA-256 checksums of GCC, LLVM and Xtensa Rust archives before extracting them, if they are published (#623)
 
 ### Fixed
 - Fix slow shell startup by no longer checking `crates.io` for updates in the `completion` subcommand (#609)
