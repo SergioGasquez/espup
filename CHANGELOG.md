@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Don't reuse incomplete Xtensa Rust installations. Toolchains installed by older `espup` versions are reinstalled once (#620)
 - Reuse complete Xtensa Rust installations whose `rustc` can't be executed (#620)
 - Fix `uninstall` keeping the Xtensa Rust files of toolchains whose name contains a component name, such as `my-xtensa-esp-elf` (#620)
+- Fix the Xtensa Rust installation when the toolchain name, the home directory or `RUSTUP_HOME` contains spaces (#627)
+- Show the output of `rustup` and of the Xtensa Rust `install.sh` when they fail (#627)
 
 ### Changed
 

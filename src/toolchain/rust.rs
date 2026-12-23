@@ -24,7 +24,7 @@ use std::{
     fs::{create_dir_all, read_dir},
     io,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{Command, Output},
 };
 use tempfile::Builder;
 use tokio::fs::{remove_dir_all, remove_file};
@@ -238,6 +238,8 @@ impl XtensaRust {
     async fn stage(&self, work_dir: &Path, staged: &Path) -> Result<(), Error> {
         #[cfg(unix)]
         {
+            // `run_install_script` needs paths without spaces, relative to `work_dir`.
+            let staged_name = staged.file_name().unwrap().to_str().unwrap();
             let dist_dir = work_dir.join("dist");
             let dist_dir_path = &dist_dir.display().to_string();
 
@@ -261,38 +263,22 @@ impl XtensaRust {
 
             info!("Installing 'rust' component for Xtensa Rust toolchain");
 
-            if !Command::new("/usr/bin/env")
-                .arg("bash")
-                .arg(format!(
-                    "{}/rust-nightly-{}/install.sh",
-                    dist_dir_path, self.host_triple,
-                ))
-                .arg(format!("--destdir={}", staged.display()))
-                .arg("--prefix=''")
-                .arg("--without=rust-docs-json-preview,rust-docs")
-                .arg("--disable-ldconfig")
-                .stdout(Stdio::null())
-                .output()?
-                .status
-                .success()
-            {
-                return Err(Error::XtensaRust);
-            }
+            run_install_script(
+                work_dir,
+                &format!("dist/rust-nightly-{}", self.host_triple),
+                staged_name,
+                &["--without=rust-docs-json-preview,rust-docs"],
+                Error::XtensaRust,
+            )?;
 
             info!("Installing 'rust-src' component for Xtensa Rust toolchain");
-            if !Command::new("/usr/bin/env")
-                .arg("bash")
-                .arg(format!("{dist_dir_path}/rust-src-nightly/install.sh"))
-                .arg(format!("--destdir={}", staged.display()))
-                .arg("--prefix=''")
-                .arg("--disable-ldconfig")
-                .stdout(Stdio::null())
-                .output()?
-                .status
-                .success()
-            {
-                return Err(Error::XtensaRustSrc);
-            }
+            run_install_script(
+                work_dir,
+                "dist/rust-src-nightly",
+                staged_name,
+                &[],
+                Error::XtensaRustSrc,
+            )?;
         }
         // Some platfroms like Windows are available in single bundle rust + src, because install
         // script in dist is not available for the plaform. It's sufficient to extract the toolchain
@@ -444,8 +430,8 @@ impl RiscVTarget {
     pub fn uninstall(stable_version: &str) -> Result<(), Error> {
         info!("Uninstalling RISC-V target");
 
-        if !Command::new("rustup")
-            .args([
+        run_command(
+            Command::new("rustup").args([
                 "target",
                 "remove",
                 "--toolchain",
@@ -453,14 +439,9 @@ impl RiscVTarget {
                 "riscv32imc-unknown-none-elf",
                 "riscv32imac-unknown-none-elf",
                 "riscv32imafc-unknown-none-elf",
-            ])
-            .stdout(Stdio::null())
-            .status()?
-            .success()
-        {
-            return Err(Error::UninstallRiscvTarget);
-        }
-        Ok(())
+            ]),
+            Error::UninstallRiscvTarget,
+        )
     }
 }
 
@@ -472,8 +453,8 @@ impl Installable for RiscVTarget {
             self.stable_version
         );
 
-        if !Command::new("rustup")
-            .args([
+        run_command(
+            Command::new("rustup").args([
                 "toolchain",
                 "install",
                 &self.stable_version,
@@ -487,20 +468,69 @@ impl Installable for RiscVTarget {
                 "riscv32imac-unknown-none-elf",
                 "--target",
                 "riscv32imafc-unknown-none-elf",
-            ])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()?
-            .success()
-        {
-            return Err(Error::InstallRiscvTarget(self.stable_version.clone()));
-        }
+            ]),
+            Error::InstallRiscvTarget(self.stable_version.clone()),
+        )?;
 
         Ok(vec![]) // No exports
     }
 
     fn name(&self) -> String {
         "RISC-V Rust target".to_string()
+    }
+}
+
+/// Runs the `install.sh` of the archive extracted in `archive_dir`, installing it into `destdir`.
+///
+/// The script splits its arguments and its own path at spaces, so `archive_dir` and `destdir` must
+/// not contain them. Both are relative to `working_dir`, which can contain spaces.
+#[cfg(unix)]
+fn run_install_script(
+    working_dir: &Path,
+    archive_dir: &str,
+    destdir: &str,
+    args: &[&str],
+    error: Error,
+) -> Result<(), Error> {
+    run_command(
+        Command::new("/usr/bin/env")
+            .arg("bash")
+            .arg(format!("{archive_dir}/install.sh"))
+            .arg(format!("--destdir={destdir}"))
+            .arg("--prefix=''")
+            .args(args)
+            .arg("--disable-ldconfig")
+            .current_dir(working_dir),
+        error,
+    )
+}
+
+/// Runs a command hiding its output, which is added to `error` if the command fails.
+fn run_command(command: &mut Command, error: Error) -> Result<(), Error> {
+    let output = command.output()?;
+    if !output.status.success() {
+        return Err(Error::CommandFailed {
+            error: Box::new(error),
+            status: output.status,
+            output: command_output(&output),
+        });
+    }
+    Ok(())
+}
+
+/// Gets the end of what a failed command printed to stderr or, if empty, to stdout.
+fn command_output(output: &Output) -> String {
+    const MAX_CHARS: usize = 2000;
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let text = match stderr.trim() {
+        "" => stdout.trim(),
+        stderr => stderr,
+    };
+    match text.char_indices().rev().nth(MAX_CHARS - 1) {
+        Some((start, _)) if start > 0 => format!("[...]{}", &text[start..]),
+        _ => text.to_string(),
     }
 }
 
@@ -561,16 +591,15 @@ pub fn get_rustup_home() -> PathBuf {
 pub async fn check_rust_installation() -> Result<(), Error> {
     info!("Checking Rust installation");
 
-    if let Err(e) = Command::new("rustup")
-        .arg("--version")
-        .stdout(Stdio::piped())
-        .output()
-    {
-        if let io::ErrorKind::NotFound = e.kind() {
-            return Err(Error::MissingRust);
-        } else {
-            return Err(Error::RustupDetection(e.to_string()));
-        }
+    match Command::new("rustup").arg("--version").output() {
+        Ok(output) if !output.status.success() => warn!(
+            "`rustup --version` failed ({}): {}",
+            output.status,
+            command_output(&output)
+        ),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(Error::MissingRust),
+        Err(e) => return Err(Error::RustupDetection(e.to_string())),
     }
 
     Ok(())
@@ -584,7 +613,10 @@ mod tests {
         logging::initialize_logger,
         toolchain::{
             Installable,
-            rust::{RUST_MARKER, XtensaRust, get_cargo_home, get_rustup_home, rustc_path},
+            rust::{
+                RUST_MARKER, XtensaRust, command_output, get_cargo_home, get_rustup_home,
+                run_command, rustc_path,
+            },
         },
     };
     use directories::BaseDirs;
@@ -594,6 +626,7 @@ mod tests {
         io::{BufRead, BufReader, Write},
         net::TcpListener,
         path::Path,
+        process::{Command, Output},
         str::FromStr,
     };
     use tempfile::TempDir;
@@ -628,10 +661,18 @@ mod tests {
     }
 
     /// Creates a release archive with an `install.sh` that runs `commands` in the destination.
+    ///
+    /// It handles paths like the real script, which doesn't quote them.
     #[cfg(unix)]
     fn archive(directory: &str, commands: &str) -> Vec<u8> {
         let script = format!(
-            r#"for arg in "$@"; do case "$arg" in --destdir=*) dest="${{arg#--destdir=}}" ;; esac; done
+            r#"CFG_ARGS="${{@:-}}"
+            for arg in $CFG_ARGS; do case "$arg" in
+                --destdir=*) eval dest=$(echo "$arg" | cut -f2 -d=) ;;
+                --prefix=* | --without=* | --disable-ldconfig) ;;
+                *) echo "install: error: Option '$arg' is not recognized" >&2; exit 1 ;;
+            esac; done
+            src="$(cd $(dirname "$0") && pwd)" && [ -f "$src/install.sh" ] || exit 1
             mkdir -p "$dest" && cd "$dest" && {commands}"#
         );
         let mut header = tar::Header::new_gnu();
@@ -654,7 +695,7 @@ mod tests {
     fn local_release(toolchain: &Path, version: &str, broken: bool) -> XtensaRust {
         let host = HostTriple::default();
         let src_commands = if broken {
-            "mkdir -p lib/partial && exit 1".to_string()
+            "mkdir -p lib/partial && echo 'no space left' >&2 && exit 3".to_string()
         } else {
             format!("mkdir -p lib/rustlib/src/rust && printf {version} > {RUST_SRC}")
         };
@@ -719,6 +760,67 @@ mod tests {
             let name = entry.unwrap().file_name().into_string().unwrap();
             assert!(!name.starts_with(".espup-staging"), "{name}");
         }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn toolchain_path_can_contain_spaces() {
+        let dir = TempDir::new().unwrap();
+        // The script also evaluates its arguments and cuts them at `=`.
+        let toolchain = dir.path().join("my home/a=b $(exit)/my esp");
+        local_release(&toolchain, "1.90.0.0", false)
+            .install()
+            .await
+            .unwrap();
+        assert_installed(&toolchain, "1.90.0.0");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn install_script_errors_are_reported() {
+        let dir = TempDir::new().unwrap();
+        let toolchain = dir.path().join("esp");
+        let err = local_release(&toolchain, "1.90.0.0", true)
+            .install()
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&err, Error::CommandFailed { error, status, .. }
+                if matches!(**error, Error::XtensaRustSrc) && status.code() == Some(3)),
+            "{err:?}"
+        );
+        assert!(err.to_string().ends_with("no space left"), "{err}");
+    }
+
+    #[test]
+    fn failed_commands_report_their_output() {
+        // The test binary is a command available on every host that fails with a message.
+        let mut command = Command::new(env::current_exe().unwrap());
+        assert!(run_command(command.arg("--list"), Error::XtensaRust).is_ok());
+        let err = run_command(command.arg("--unknown-flag"), Error::XtensaRust).unwrap_err();
+        assert!(
+            matches!(&err, Error::CommandFailed { error, .. } if matches!(**error, Error::XtensaRust))
+        );
+        let err = err.to_string();
+        assert!(err.starts_with(&Error::XtensaRust.to_string()), "{err}");
+        assert!(err.contains("unknown-flag"), "{err}");
+    }
+
+    #[test]
+    fn command_output_is_limited_and_lossy() {
+        let output = |stdout: &[u8], stderr: &[u8]| {
+            command_output(&Output {
+                status: Default::default(),
+                stdout: stdout.to_vec(),
+                stderr: stderr.to_vec(),
+            })
+        };
+        assert_eq!(output(b"", b""), "");
+        assert_eq!(output(b"progress", b"error: \xff\n"), "error: \u{fffd}");
+        assert_eq!(output(b"message\n", b" \n"), "message");
+        // Only the end is kept, without splitting characters.
+        let long = output(b"", format!("{}end", "é".repeat(100_000)).as_bytes());
+        assert_eq!(long, format!("[...]{}end", "é".repeat(1997)));
     }
 
     #[tokio::test]
