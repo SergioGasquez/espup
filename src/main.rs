@@ -1,7 +1,7 @@
-use clap::{CommandFactory, Parser};
+use clap::{ArgMatches, CommandFactory, FromArgMatches, Parser, parser::ValueSource};
 use espup::{
     cli::{CompletionsOpts, InstallOpts, UninstallOpts, UpdateOpts},
-    logging::initialize_logger,
+    logging::{initialize_logger, initialize_logger_ignoring_env},
     toolchain::{
         InstallMode,
         gcc::uninstall_gcc_toolchains,
@@ -13,7 +13,7 @@ use espup::{
     },
     update::check_for_update,
 };
-use log::info;
+use log::{info, warn};
 use miette::Result;
 use std::{env, io::stdout};
 
@@ -39,8 +39,6 @@ pub enum SubCommand {
 
 /// Updates Xtensa Rust toolchain.
 async fn completions(args: CompletionsOpts) -> Result<()> {
-    initialize_logger(&args.log_level);
-
     info!("Generating completions for {} shell", args.shell);
 
     args.shell
@@ -53,7 +51,6 @@ async fn completions(args: CompletionsOpts) -> Result<()> {
 
 /// Installs the Rust for ESP chips environment
 async fn install(args: InstallOpts) -> Result<()> {
-    initialize_logger(&args.log_level);
     check_for_update(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
 
     toolchain_install(args, InstallMode::Install).await?;
@@ -62,7 +59,6 @@ async fn install(args: InstallOpts) -> Result<()> {
 
 /// Updates the Rust for ESP chips environment
 async fn update(args: UpdateOpts) -> Result<()> {
-    initialize_logger(&args.install.log_level);
     check_for_update(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
 
     toolchain_update(args).await?;
@@ -72,7 +68,6 @@ async fn update(args: UpdateOpts) -> Result<()> {
 /// Uninstalls the Rust for ESP chips environment
 async fn uninstall(args: UninstallOpts) -> Result<()> {
     let toolchain_dir = get_toolchain_path(&args.name)?;
-    initialize_logger(&args.log_level);
     check_for_update(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
 
     info!("Uninstalling the Espressif Rust ecosystem");
@@ -85,15 +80,39 @@ async fn uninstall(args: UninstallOpts) -> Result<()> {
         XtensaRust::uninstall(&toolchain_dir).await?;
 
         remove_dir(&toolchain_dir).await?;
+
+        info!("Uninstallation successfully completed!");
+    } else {
+        warn!(
+            "Toolchain '{}' was not found in '{}', nothing was uninstalled",
+            args.name,
+            toolchain_dir.display()
+        );
     }
 
-    info!("Uninstallation successfully completed!");
     Ok(())
+}
+
+/// Initializes the logger, an explicit `--log-level` takes precedence over `RUST_LOG`
+fn initialize_subcommand_logger(matches: &ArgMatches) {
+    if let Some((_, args)) = matches.subcommand()
+        && let Some(log_level) = args.get_one::<String>("log_level")
+    {
+        if args.value_source("log_level") == Some(ValueSource::CommandLine) {
+            initialize_logger_ignoring_env(log_level);
+        } else {
+            initialize_logger(log_level);
+        }
+    }
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    match Cli::parse().subcommand {
+    let matches = Cli::command().get_matches();
+    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|err| err.exit());
+    initialize_subcommand_logger(&matches);
+
+    match cli.subcommand {
         SubCommand::Completions(args) => completions(args).await,
         SubCommand::Install(args) => install(*args).await,
         SubCommand::Update(args) => update(*args).await,

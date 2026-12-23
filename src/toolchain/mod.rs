@@ -615,6 +615,9 @@ async fn install_components(args: InstallOpts, install_mode: InstallMode) -> Res
     if args.disable_timeouts {
         info!("HTTP timeouts disabled");
     }
+    if args.std && args.esp_riscv_gcc {
+        warn!("Ignoring `-r/--esp-riscv-gcc`: `-s/--std` skips the GCC installation");
+    }
 
     match install_mode {
         InstallMode::Install => info!("Installing the Espressif Rust ecosystem"),

@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix `install` and `update` overwriting `LIBCLANG_PATH` and `CLANG_PATH` with inherited values on Windows when LLVM isn't installed (#626)
 - Fix `uninstall` deleting `LIBCLANG_PATH` and `CLANG_PATH` on Windows when they point to another toolchain (#626)
 - Switch `~/.espup/esp-clang` to another toolchain with LLVM, if there is one, when uninstalling the toolchain that it points to (#626)
+- Accept whitespace around the commas of `--targets`, and only treat `all` as a complete item, so `-t small` no longer installs every target (#625)
+- Fix panic on Xtensa Rust versions with components above 255 and on release tags in other formats (#625)
+- Warn that `-r/--esp-riscv-gcc` is ignored when `-s/--std` is used (#625)
+- Give an explicit `-l/--log-level` precedence over `RUST_LOG` (#625)
+- Warn instead of reporting success when the toolchain to uninstall doesn't exist (#625)
 
 ### Changed
 - On Unix, `update` removes the other versions of the GCC and LLVM toolchains it updates. If you copied the content of `export-esp.sh` to your shell profile, source the file instead (#624)
